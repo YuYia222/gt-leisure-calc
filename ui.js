@@ -7,8 +7,8 @@ const itemName = E.itemName, itemId = E.itemId, fluidName = E.fluidName, fluidId
 const $ = s => document.querySelector(s), $$ = s => Array.prototype.slice.call(document.querySelectorAll(s));
 
 const S = {
-  target: null, amount: 1, mode: 'total', pane: 'items', last: null,
-  itemFocus: null, typeFocus: null, theme: 'light', nodeList: []
+  target: null, amount: 1, mode: 'total', pane: 'items', last: null, whole: true,
+  itemFocus: null, typeFocus: null, theme: 'light', nodeList: [], treeState: new Map(), treeAll: null
 };
 
 /* ---------- 文本 / 数字 ---------- */
@@ -199,6 +199,8 @@ function pushRecent(k, i) {
 
 /* ---------- 目标 ---------- */
 function setTarget(k, i, autoCalc) {
+  const changed = !S.target || S.target.k !== k || S.target.i !== i;
+  if (changed) { S.treeState.clear(); S.treeAll = null; }
   S.target = { k, i };
   pushRecent(k, i);
   document.getElementById('tIcon').innerHTML = iconHtml(k, i);
@@ -232,10 +234,13 @@ function runCalc() {
   const root = E.expand(i, perSec ? amount / 60 : amount, {
     path: [], depth: 0, frac: perSec, isFluid: k === 1, budget: { n: 0 }
   });
+  E.wholePass(root, perSec);
   const acc = E.newAcc();
-  E.collect(root, acc);
+  E.collect(root, acc, { whole: S.whole, rate: perSec });
+  let accW = acc;
+  if (!S.whole) { accW = E.newAcc(); E.collect(root, accW, { whole: true, rate: perSec }); }
   const ms = performance.now() - t0;
-  S.last = { root, acc, k, i, amount, mode: S.mode, ms };
+  S.last = { root, acc, accW, whole: S.whole, k, i, amount, mode: S.mode, ms };
   renderResults();
 }
 
@@ -245,6 +250,12 @@ function renderResults() {
   if (!L) return;
   const { root, acc, k, i, amount, mode } = L;
   const rate = mode === 'rate';
+  const isWhole = !!L.whole;
+  const accW = L.accW || acc;
+  const scale = rate ? 60 : 1;
+  const wholeOut = root.wholeOut !== undefined ? root.wholeOut * scale : 0;
+  const wholeShort = root.short !== undefined ? root.short * scale : 0;
+  const wholeOver = root.over !== undefined ? root.over * scale : 0;
   const unit = k ? 'mB' : '\u4e2a';
   S.nodeList = [];
   const out = [];
@@ -254,17 +265,22 @@ function renderResults() {
   stats.push(['\u57fa\u7840\u539f\u6599', rawN + ' \u79cd', acc.item.size + ' \u7269\u54c1 \u00b7 ' + acc.fluid.size + ' \u6d41\u4f53']);
   if (rate) {
     stats.push(['\u673a\u5668\u603b\u53f0\u6570', fmt(acc.time) + ' \u53f0', '\u6ee1\u901f\u8fd0\u884c\u624d\u80fd\u8fbe\u5230\u4ea7\u80fd']);
-    stats.push(['\u6301\u7eed\u529f\u7387', fmt(acc.eu / 20) + ' EU/t', '\u5408\u8ba1\u7528\u7535\uff0c\u542b\u6240\u6709\u73af\u8282']);
+    stats.push(['每秒耗电', fmtEU(acc.eu) + ' EU/s', (isWhole ? '整批产能 ' + fmt(wholeOut) + ' ' + unit + '/分钟' : '产能 ' + fmt(amount) + ' ' + unit + '/分钟')]);
     stats.push(['\u6bcf\u79d2\u8017\u7535', fmtEU(acc.eu) + ' EU/s', '\u4ea7\u80fd ' + fmt(amount) + ' ' + unit + '/\u5206\u949f']);
   } else {
-    stats.push(['\u52a0\u5de5\u6b21\u6570', fmt(acc.crafts) + ' \u6b21', '\u5c0f\u6570\uff1d\u6309\u6bd4\u4f8b\u6298\u7b97']);
+    stats.push([isWhole ? '\u6574\u6279\u52a0\u5de5\u6b21\u6570' : '\u52a0\u5de5\u6b21\u6570', fmt(acc.crafts) + ' \u6b21', isWhole ? '\u53ea\u8ba1\u5b8c\u6574\u6279\u6b21' : '\u5c0f\u6570\uff1d\u6309\u6bd4\u4f8b\u6298\u7b97']);
     stats.push(['\u673a\u5668\u5360\u7528', fmtDur(acc.time), '\u6240\u6709\u673a\u5668\u7d2f\u8ba1\u8fd0\u884c\u65f6\u957f']);
     stats.push(['\u603b\u8017\u7535', fmtEU(acc.eu) + ' EU', '\u542b\u6240\u6709\u73af\u8282']);
   }
   out.push('<div class="summary">');
-  out.push('<div class="stat acc"><div class="l">\u76ee\u6807\u4ea7\u91cf</div><div class="v">' + fmt(amount) + ' <span style="font-size:12px;font-weight:500">' + unit + (rate ? '/\u5206' : '') + '</span></div><div class="s">' + esc(nameOf(k, i)) + '</div></div>');
+  if (isWhole && root.whole !== undefined) {
+    out.push('<div class="stat acc' + (wholeShort > 1e-6 ? ' warn' : '') + '"><div class="l">整批实际产出</div><div class="v">' + fmt(wholeOut) + ' <span style="font-size:12px;font-weight:500">' + unit + (rate ? '/分' : '') + '</span></div><div class="s">目标 ' + fmt(amount) + ' ' + unit + (rate ? '/分' : '') + (wholeShort > 1e-6 ? ' · 少 ' + fmt(wholeShort) + ' ' + unit : (wholeOver > 1e-6 ? ' · 多 ' + fmt(wholeOver) + ' ' + unit : ' · 已达成')) + '</div></div>');
+  } else {
+    out.push('<div class="stat acc"><div class="l">\u76ee\u6807\u4ea7\u91cf</div><div class="v">' + fmt(amount) + ' <span style="font-size:12px;font-weight:500">' + unit + (rate ? '/\u5206' : '') + '</span></div><div class="s">' + esc(nameOf(k, i)) + '</div></div>');
+  }
   stats.forEach(s => out.push('<div class="stat"><div class="l">' + s[0] + '</div><div class="v">' + s[1] + '</div><div class="s">' + s[2] + '</div></div>'));
   out.push('</div>');
+  out.push(wholeBar(root, accW, isWhole, rate, unit));
 
   const tabs = [
     ['items', '\u7269\u6599\u6e05\u5355', acc.item.size + acc.fluid.size],
@@ -283,6 +299,33 @@ function renderResults() {
 }
 function countNodes(n) { let c = 1; for (const ch of n.children) c += countNodes(ch); return c; }
 
+function leftoverRows(acc, rate) {
+  const rows = [];
+  if (!acc || !acc.leftover) return rows;
+  acc.leftover.forEach((amount, key) => {
+    const k = key[0] === 'f' ? 1 : 0, i = Number(key.slice(1));
+    rows.push({ k, i, n: rate ? amount * 60 : amount });
+  });
+  rows.sort((a, b) => b.n - a.n);
+  return rows;
+}
+function wholeBar(root, accW, isWhole, rate, unit) {
+  if (!root || root.whole === undefined) return '';
+  const scale = rate ? 60 : 1;
+  const craft = root.whole;
+  const outAmt = root.wholeOut * scale;
+  const short = root.short * scale;
+  const over = root.over !== undefined ? root.over * scale : 0;
+  if (!isWhole && short <= 1e-6 && over <= 1e-6) return '';
+  const rows = leftoverRows(accW, rate);
+  const leave = rows.length ? rows.slice(0, 3).map(r => nameOf(r.k, r.i) + ' ' + fmt(r.n) + (r.k ? ' mB' : '')).join('\u3001') + (rows.length > 3 ? ' \u7b49 ' + rows.length + ' \u79cd' : '') : '';
+  const btn = isWhole ? '<button class="btn sm" data-act="wholeOff">\u5207\u56de\u6309\u6bd4\u4f8b</button>' : '<button class="btn sm" data-act="wholeOn">\u6309\u6574\u6279\u91cd\u7b97</button>';
+  const head = isWhole ? '<b>\u6574\u6279\u6a21\u5f0f</b>' : '<b>\u6574\u6279\u63d0\u793a</b>';
+  const desc = '<span>' + (isWhole ? '只跑完整批次：' : '目标不是完整批次；按整批只跑 ') + fmt(craft) + (rate ? ' 批/分' : ' 批') + ' → ' + fmt(outAmt) + ' ' + unit + (rate ? '/分' : '') + (short > 1e-6 ? '，差 ' + fmt(short) + ' ' + unit : (over > 1e-6 ? '，多 ' + fmt(over) + ' ' + unit : '，达成目标')) + '</span>';
+  const lv = leave ? '<span class="wl">剩余：' + leave + '</span>' : '';
+  return '<div class="wholebar' + (isWhole ? ' on' : '') + '">' + head + desc + lv + '<span class="grow"></span>' + btn + '</div>';
+}
+
 /* ---------- 物料清单 ---------- */
 function itemRow(k, i, need, total, rate, note) {
   const val = rate ? need * 60 : need;
@@ -300,13 +343,14 @@ function itemsPane(acc, rate) {
   const ti = items.reduce((a, x) => a + x[1], 0) || 1;
   const tf = fluids.reduce((a, x) => a + x[1], 0) || 1;
   const out = [];
-  out.push('<div class="panehead"><span>\u57fa\u7840\u539f\u6599\uff0c\u4e0d\u518d\u5411\u4e0b\u62c6\u89e3</span><span class="grow"></span><span>' + (rate ? '\u6570\u91cf\u4e3a\u6bcf\u5206\u949f\u6d88\u8017' : '\u5c0f\u6570\uff1d\u6309\u6bd4\u4f8b\u6298\u7b97\u7684\u7cbe\u786e\u503c') + '</span></div>');
+  out.push('<div class="panehead"><span>\u57fa\u7840\u539f\u6599\uff0c\u4e0d\u518d\u5411\u4e0b\u62c6\u89e3</span><span class="grow"></span><span>' + (S.last && S.last.whole ? '\u6574\u6279\u6a21\u5f0f\uff1a\u53ea\u8ba1\u5b9e\u9645\u88ab\u6d88\u8017\u7684\u539f\u6599' : (rate ? '\u6570\u91cf\u4e3a\u6bcf\u5206\u949f\u6d88\u8017' : '\u5c0f\u6570\uff1d\u6309\u6bd4\u4f8b\u6298\u7b97\u7684\u7cbe\u786e\u503c')) + '</span></div>');
   out.push('<div class="tbl-wrap"><table><thead><tr><th>\u7269\u6599</th><th class="n">\u9700\u6c42\u91cf</th><th class="n" style="width:170px">\u5360\u6bd4</th><th>\u6765\u6e90</th></tr></thead><tbody>');
-  if (!items.length && !fluids.length) out.push('<tr><td colspan="4" class="empty">\u6ca1\u6709\u57fa\u7840\u539f\u6599\uff08\u76ee\u6807\u672c\u8eab\u5c31\u662f\u539f\u6599\uff09</td></tr>');
+  if (!items.length && !fluids.length) out.push('<tr><td colspan="4" class="empty">\u6ca1\u6709\u57fa\u7840\u539f\u6599\uff08\u76ee\u6807\u672c\u8eab\u5c31\u662f\u539f\u6599\uff0c\u6216\u6574\u6279\u6a21\u5f0f\u4e0b\u672a\u6d88\u8017\uff09</td></tr>');
   items.forEach(([i, n]) => out.push(itemRow(0, i, n, ti, rate, hasRecipe(0, i) ? '\u6309\u539f\u6599\u8ba1\u5165\uff08\u5df2\u505c\u6b62\u5c55\u5f00\uff09' : '\u57fa\u7840\u539f\u6599')));
   if (items.length && fluids.length) out.push('<tr><td colspan="4" style="padding:5px 12px;background:var(--surface2);font-size:11px;color:var(--dim2)">\u6d41\u4f53</td></tr>');
   fluids.forEach(([i, n]) => out.push(itemRow(1, i, n, tf, rate, hasRecipe(1, i) ? '\u6309\u539f\u6599\u8ba1\u5165\uff08\u5df2\u505c\u6b62\u5c55\u5f00\uff09' : '\u57fa\u7840\u6d41\u4f53')));
   out.push('</tbody></table></div>');
+  out.push(leftoversHtml(acc, rate));
   out.push(intermediatesHtml(acc, rate));
   return out.join('');
 }
@@ -325,6 +369,15 @@ function intermediatesHtml(acc, rate) {
   return '<details class="pane-pad" open style="border-top:1px solid var(--line2)"><summary style="cursor:pointer;font-size:12.5px;color:var(--dim)">\u5168\u90e8\u7269\u6599\uff08\u542b\u4e2d\u95f4\u4ea7\u7269\uff0c' + rows.length + ' \u79cd\uff09</summary>' +
     '<div class="tbl-wrap" style="max-height:420px;margin-top:8px"><table><thead><tr><th>\u7269\u6599</th><th class="n">' + (rate ? '\u6bcf\u5206\u949f' : '\u9700\u6c42') + '</th><th>\u751f\u4ea7\u8bbe\u5907</th></tr></thead><tbody>' +
     rows.map(r => '<tr data-detail="' + r.k + ':' + r.i + '"><td><div class="nameline">' + iconHtml(r.k, r.i) + '<span class="nm">' + esc(nameOf(r.k, r.i)) + '</span></div></td><td class="n num">' + fmt(rate ? r.need * 60 : r.need) + (r.k ? ' mB' : '') + '</td><td class="muted" style="font-size:12px">' + (r.ri !== undefined ? esc(TYPES[RECIPES[r.ri][0]].name) : '\u539f\u6599') + '</td></tr>').join('') +
+    '</tbody></table></div></details>';
+}
+function leftoversHtml(acc, rate) {
+  const rows = leftoverRows(acc, rate);
+  if (!rows.length) return '';
+  return '<details class="pane-pad" open style="border-top:1px solid var(--line2)"><summary style="cursor:pointer;font-size:12.5px;color:var(--warn)">\u672a\u6d88\u8017 / \u526f\u4ea7\u7269\uff08' + rows.length + ' \u79cd\uff09</summary>' +
+    '<div class="panehead" style="padding:6px 0 2px"><span>上游已按整批生产出来，但下游实际消耗不完；这些剩余不计入耗电，也不会变成目标产物</span></div>' +
+    '<div class="tbl-wrap" style="max-height:300px"><table><thead><tr><th>\u526f\u4ea7\u7269</th><th class="n">' + (rate ? '\u5269\u4f59/\u5206\u949f' : '\u5269\u4f59\u91cf') + '</th><th>\u8bf4\u660e</th></tr></thead><tbody>' +
+    rows.map(r => '<tr data-detail="' + r.k + ':' + r.i + '"><td><div class="nameline">' + iconHtml(r.k, r.i) + '<span class="nm">' + esc(nameOf(r.k, r.i)) + '</span></div></td><td class="n num warnv">' + fmt(r.n) + (r.k ? ' mB' : '') + '</td><td class="muted" style="font-size:12px">\u5df2\u751f\u4ea7\u4f46\u672a\u88ab\u6d88\u8017</td></tr>').join('') +
     '</tbody></table></div></details>';
 }
 
@@ -409,32 +462,44 @@ const LEAF_NOTE = {
   limit: '\u8282\u70b9\u4e0a\u9650',
   cycle: '\u5faa\u73af'
 };
-function nodeHtml(node, depth, rootK) {
+function nodeHtml(node, depth, rootK, key) {
+  if (!key) key = (node.isFluid ? 'f' : 'i') + node.idx;
   const nid = S.nodeList.push(node) - 1;
   const k = node.isFluid ? 1 : 0;
   const nm = nameOf(k, node.idx);
   const rm = !!(S.last && S.last.mode === 'rate');
+  const wm = !!(S.last && S.last.whole);
   const mul = rm ? 60 : 1;
   const unit = k ? ' mB' : '';
   const per = rm ? '/\u5206' : '';
   const hasKids = node.children.length > 0;
-  const collapsed = hasKids && depth >= 2;
+  let open;
+  if (S.treeState.has(key)) open = S.treeState.get(key);
+  else if (S.treeAll !== null) open = S.treeAll;
+  else open = depth < 2;
+  const collapsed = hasKids && !open;
   let head = '<div class="trow">';
   head += '<button class="texp' + (hasKids ? '' : ' leaf') + '" data-act="toggle" title="\u5c55\u5f00/\u6298\u53e0"><svg viewBox="0 0 24 24" width="12" height="12"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>';
   head += iconHtml(k, node.idx);
   head += '<span class="tname" data-detail="' + k + ':' + node.idx + '" title="' + esc(nameOf(k, node.idx)) + '">' + esc(nm) + '</span>';
-  head += '<span class="tqty">\u00d7' + fmt(node.need * mul) + unit + per + '</span>';
+  const used = wm && node.usedIn !== undefined ? node.usedIn : node.need;
+  head += '<span class="tqty"' + (wm && node.usedIn !== undefined ? ' title="整批实际投入（含被下游消耗的部分）"' : '') + '>×' + fmt(used * mul) + unit + per + '</span>';
+  if (wm && node.recipe !== undefined && node.wholeOut !== undefined && Math.abs(node.wholeOut - used) > 1e-6) head += '<span class="tqty ok" title="整批实际产出">产 ×' + fmt(node.wholeOut * mul) + unit + per + '</span>';
   if (node.recipe !== undefined) {
     const r = RECIPES[node.recipe];
     const lv = node.lv !== undefined ? node.lv : -1;
     const dur = lv >= 0 ? E.effDur(node.recipe, lv) : r[1];
     const eut = lv >= 0 ? E.effEut(node.recipe, lv) : r[2];
+    const craftDisp = wm && node.whole !== undefined ? node.whole : node.craft;
     head += '<span class="tchip">' + esc(TYPES[r[0]].name) + '</span>';
     if (E.baseLevelOf(node.recipe) >= 0) head += '<button class="lvchip" data-act="lv" data-nid="' + nid + '" title="机器电压 ' + E.VOLT_NAMES[lv] + '，点击切换超频等级">' + E.VOLT_NAMES[lv] + (lv > E.baseLevelOf(node.recipe) ? ' ↑' + (lv - E.baseLevelOf(node.recipe)) : '') + '</button>';
-    head += '<span class="tmeta" title="每次产出 ' + fmt(node.outN) + unit + '">' + fmt(node.craft * mul) + ' 批' + per + ' · ' + (dur / 20).toFixed(dur / 20 < 10 ? 2 : 1).replace(/\.?0+$/, '') + 's · ' + fmt(eut) + ' EU/t</span>';
+    head += '<span class="tmeta" title="每次产出 ' + fmt(node.outN) + unit + '">' + fmt(craftDisp * mul) + ' 批' + per + ' · ' + (dur / 20).toFixed(dur / 20 < 10 ? 2 : 1).replace(/\.?0+$/, '') + 's · ' + fmt(eut) + ' EU/t</span>';
     if (E.store.choice.get((k ? 'f' : 'i') + node.idx) !== undefined) head += '<span class="badge">手动路线</span>';
     if (node.anyN) head += '<span class="badge" title="输入来自标签，共 ' + node.anyN + ' 种等价物，任选其一；这里取了其中一种代表计算">输入任选 ' + node.anyN + ' 种</span>';
     if (node.chance !== undefined && node.chance < 100) head += '<span class="leafnote">产出 ' + node.chance + '%</span>';
+    if (wm && node.whole === 0) head += '<span class="leafnote">原料不足，无法整批运行</span>';
+    if (wm && depth === 0 && node.short > 1e-6) head += '<span class="badge warn" title="整批只跑完整批次，剩余原料凑不满一批">缺口 ' + fmt(node.short * mul) + unit + per + '</span>';
+    if (wm && depth === 0 && node.short <= 1e-6 && node.over > 1e-6) head += '<span class="badge ok" title="整批会多生产，避免只跑零批">多产 ' + fmt(node.over * mul) + unit + per + '</span>';
     head += '<span class="tacts">';
     head += '<button class="btn sm" data-act="rec" data-nid="' + nid + '">换配方</button>';
     head += '<button class="btn sm" data-act="excl" data-nid="' + nid + '">视为原料</button>';
@@ -449,8 +514,16 @@ function nodeHtml(node, depth, rootK) {
   }
   head += '</div>';
   let kids = '';
-  if (hasKids) kids = '<div class="tchildren">' + node.children.map(c => nodeHtml(c, depth + 1, rootK)).join('') + '</div>';
-  return '<div class="tnode' + (collapsed ? ' collapsed' : '') + (node.recipe === undefined ? ' raw' : '') + '" data-nid="' + nid + '" data-depth="' + depth + '">' + head + kids + '</div>';
+  if (hasKids) {
+    const seen = {};
+    kids = '<div class="tchildren">' + node.children.map(c => {
+      const base = (c.isFluid ? 'f' : 'i') + c.idx;
+      const n = seen[base] || 0;
+      seen[base] = n + 1;
+      return nodeHtml(c, depth + 1, rootK, key + '/' + base + (n ? '~' + n : ''));
+    }).join('') + '</div>';
+  }
+  return '<div class="tnode' + (collapsed ? ' collapsed' : '') + (node.recipe === undefined ? ' raw' : '') + '" data-nid="' + nid + '" data-key="' + esc(key) + '" data-depth="' + depth + '">' + head + kids + '</div>';
 }
 
 /* ---------- 结果交互 ---------- */
@@ -465,6 +538,7 @@ function bindResults() {
   document.getElementById('copyList').onclick = copyList;
   document.getElementById('resetCalc').onclick = () => {
     E.store.choice.clear(); E.store.excl.clear(); E.store.lv.clear(); E.store.save();
+    S.treeState.clear(); S.treeAll = null;
     if (S.target) { runCalc(); updateRoutes(); }
     toast('\u5df2\u6e05\u9664\u624b\u52a8\u9009\u62e9');
   };
@@ -472,13 +546,21 @@ function bindResults() {
 function copyList() {
   const L = S.last;
   if (!L) return;
-  const { acc, k, i, amount, mode } = L;
+  const { acc, accW, k, i, amount, mode, whole, root } = L;
+  const scale = mode === 'rate' ? 60 : 1;
   const unit = k ? ' mB' : '';
-  const lines = ['\u76ee\u6807: ' + nameOf(k, i) + ' x' + fmt(amount) + unit + (mode === 'rate' ? ' /\u5206\u949f' : ''), '', '\u57fa\u7840\u539f\u6599:'];
+  const lines = ['\u76ee\u6807: ' + nameOf(k, i) + ' x' + fmt(amount) + unit + (mode === 'rate' ? ' /\u5206\u949f' : '')];
+  if (whole && root && root.whole !== undefined) lines.push('\u6574\u6279\u5b9e\u9645\u4ea7\u51fa: ' + fmt(root.wholeOut * scale) + unit + (mode === 'rate' ? '/\u5206\u949f' : '') + '\uff08\u76ee\u6807 ' + fmt(amount) + unit + '\uff09');
+  lines.push('', '\u57fa\u7840\u539f\u6599:');
   Array.from(acc.item.entries()).sort((a, b) => b[1] - a[1]).forEach(([x, n]) => lines.push('  ' + itemName(x) + ' x' + fmt(mode === 'rate' ? n * 60 : n)));
   if (acc.fluid.size) {
     lines.push('\u6d41\u4f53:');
     Array.from(acc.fluid.entries()).sort((a, b) => b[1] - a[1]).forEach(([x, n]) => lines.push('  ' + fluidName(x) + ' ' + fmt(mode === 'rate' ? n * 60 : n) + ' mB'));
+  }
+  const left = leftoverRows(accW, mode === 'rate');
+  if (whole && left.length) {
+    lines.push('', '\u672a\u6d88\u8017 / \u526f\u4ea7\u7269:');
+    left.forEach(r => lines.push('  ' + nameOf(r.k, r.i) + ' x' + fmt(r.n) + (r.k ? ' mB' : '')));
   }
   if (acc.mach.size) {
     const mm = new Map();
@@ -510,12 +592,19 @@ document.addEventListener('click', e => {
   const act = e.target.closest('[data-act]');
   if (!act) return;
   const a = act.dataset.act;
+  if (a === 'wholeOn' || a === 'wholeOff') { setWhole(a === 'wholeOn'); return; }
   if (a === 'toggle') {
     const n = act.closest('.tnode');
-    if (n) n.classList.toggle('collapsed');
+    if (n && n.querySelector('.tchildren')) {
+      const willOpen = n.classList.contains('collapsed');
+      n.classList.toggle('collapsed');
+      if (n.dataset.key) S.treeState.set(n.dataset.key, willOpen);
+    }
   } else if (a === 'expandAll') {
+    S.treeAll = true; S.treeState.clear();
     $$('#treeRoot .tnode').forEach(n => n.classList.remove('collapsed'));
   } else if (a === 'collapseAll') {
+    S.treeAll = false; S.treeState.clear();
     $$('#treeRoot .tnode').forEach(n => { if (n.querySelector('.tchildren')) n.classList.add('collapsed'); });
   } else {
     const node = S.nodeList[Number(act.dataset.nid)];
@@ -763,6 +852,13 @@ document.addEventListener('click', e => {
 });
 
 /* ---------- 初始化 ---------- */
+function setWhole(on, silent) {
+  S.whole = !!on;
+  const cb = document.getElementById('wholeMode');
+  if (cb) cb.checked = S.whole;
+  try { localStorage.setItem('gtcalc.whole', S.whole ? '1' : '0'); } catch (e) {}
+  if (!silent && S.last) runCalc();
+}
 function init() {
   document.getElementById('stats').textContent =
     '\u7269\u54c1 ' + ITEMS.length.toLocaleString('en-US') + ' \u00b7 \u6d41\u4f53 ' + FLUIDS.length + ' \u00b7 \u914d\u65b9 ' + RECIPES.length.toLocaleString('en-US') + ' \u00b7 GregTech Leisure 1.4.5.4';
@@ -784,6 +880,14 @@ function init() {
     updLvHint();
     if (S.last) runCalc();
   };
+
+  const wmCb = document.getElementById('wholeMode');
+  if (wmCb) {
+    let wmOn = true;
+    try { const v = localStorage.getItem('gtcalc.whole'); if (v !== null) wmOn = v === '1'; } catch (e) {}
+    setWhole(wmOn, true);
+    wmCb.onchange = () => setWhole(wmCb.checked);
+  }
 
   let theme = 'light';
   try { theme = localStorage.getItem('gtcalc.theme') || 'light'; } catch (e) {}

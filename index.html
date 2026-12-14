@@ -62,13 +62,19 @@
     </div>
 
     <div class="panel">
+      <h3>整批计算</h3>
+      <label class="switch"><input type="checkbox" id="wholeMode"><span class="track"><span class="knob"></span></span><span class="switchTxt">按完整批次计算</span></label>
+      <p class="hint">反应釜只能整批运行：上游按整批生产，下游消耗不完的剩余会列为副产物；关掉开关则按比例折算。</p>
+    </div>
+
+    <div class="panel">
       <h3>常用目标</h3>
       <div class="chips" id="chips"></div>
     </div>
 
     <div class="panel note">
       <h3>说明</h3>
-      <p>批量按比例线性折算；概率产出按期望值计入；工具不消耗、不计入原料。</p>
+      <p>默认按完整批次折算，可关掉开关回到按比例；概率产出按期望值计入；工具不消耗、不计入原料。</p>
       <p>默认自动选路线，结果里每一层都能「换配方」或「视为原料」。</p>
     </div>
   </aside>

@@ -317,7 +317,7 @@ function pickRecipe(idx, path, isFluid) {
   return best;
 }
 
-// ---------- 展开 ----------
+// ---------- 展开生产树 ----------
 function expand(idx, need, ctx) {
   const isFluid = ctx.isFluid;
   const node = { idx, need, isFluid, children: [] };
@@ -366,37 +366,93 @@ function expand(idx, need, ctx) {
   return node;
 }
 
+// ---------- 整批折算 ----------
+function wholePass(node, rate) {
+  const scale = rate ? 60 : 1;
+  for (const c of node.children) wholePass(c, rate);
+  if (node.recipe === undefined) { node.avail = node.need; return; }
+  let cap = Infinity;
+  for (const c of node.children) {
+    if (c.recipe === undefined) continue;
+    const per = c.perCraft || 0;
+    if (per > 0) {
+      const n = Math.floor((c.avail * scale) / per + 1e-9);
+      if (n < cap) cap = n;
+    }
+  }
+  const want = Math.ceil(node.craft * scale - 1e-9);
+  const whole = Math.max(0, Math.min(want, isFinite(cap) ? cap : want));
+  node.whole = whole;
+  node.wholeOut = whole / scale * node.outN;
+  node.short = Math.max(0, node.need - node.wholeOut);
+  node.over = Math.max(0, node.wholeOut - node.need);
+  node.leftovers = [];
+  for (const c of node.children) {
+    const used = whole / scale * (c.perCraft || 0);
+    c.usedIn = (c.usedIn || 0) + used;
+    if (c.recipe === undefined) continue;
+    const left = c.avail - used;
+    if (left > 1e-7) node.leftovers.push({ node: c, amount: left });
+  }
+  node.avail = node.wholeOut;
+}
+
 // ---------- 汇总 ----------
-function collect(node, acc) {
-  if (!(node.need > 0)) return;
-  if (node.leaf === 'tool') return;
+function collect(node, acc, opt) {
+  opt = opt || {};
+  const whole = !!opt.whole && node.whole !== undefined;
+  const scale = opt.rate ? 60 : 1;
   const key = (node.isFluid ? 'f' : 'i') + node.idx;
-  acc.produced.set(key, (acc.produced.get(key) || 0) + node.need);
-  if (node.recipe !== undefined && !acc.src.has(key)) acc.src.set(key, node.recipe);
   if (node.recipe === undefined) {
+    if (whole) return; // 整批模式下原料由父节点按实际消耗计入
+    if (!(node.need > 0)) return;
+    if (node.leaf === 'tool') return;
+    acc.produced.set(key, (acc.produced.get(key) || 0) + node.need);
     if (node.isFluid) acc.fluid.set(node.idx, (acc.fluid.get(node.idx) || 0) + node.need);
     else acc.item.set(node.idx, (acc.item.get(node.idx) || 0) + node.need);
     return;
   }
+  const craft = whole ? node.whole / scale : node.craft;
+  if (!(node.need > 0) && !(craft > 0)) return;
+  const made = whole ? node.wholeOut : node.need;
+  if (made > 0) acc.produced.set(key, (acc.produced.get(key) || 0) + made);
+  if (!acc.src.has(key)) acc.src.set(key, node.recipe);
   const r = RECIPES[node.recipe];
   const lv = node.lv !== undefined ? node.lv : levelOf(node.recipe);
   const dur = lv >= 0 ? effDur(node.recipe, lv) : r[1];
   const eut = lv >= 0 ? effEut(node.recipe, lv) : r[2];
-  acc.time += node.craft * dur / 20;
-  acc.eu += node.craft * dur * eut;
-  acc.crafts += node.craft;
-  if (eut > 0) acc.power += node.craft * eut;
-  const mk = node.recipe + '@' + (lv >= 0 ? lv : '');
-  const m = acc.mach.get(mk) || { craft: 0, lv, ri: node.recipe, dur, eut };
-  m.craft += node.craft;
-  acc.mach.set(mk, m);
-  for (const c of node.children) collect(c, acc);
+  if (craft > 0) {
+    acc.time += craft * dur / 20;
+    acc.eu += craft * dur * eut;
+    acc.crafts += craft;
+    if (eut > 0) acc.power += craft * eut;
+    const mk = node.recipe + '@' + (lv >= 0 ? lv : '');
+    const m = acc.mach.get(mk) || { craft: 0, lv, ri: node.recipe, dur, eut };
+    m.craft += craft;
+    acc.mach.set(mk, m);
+  }
+  for (const c of node.children) {
+    if (!whole) { collect(c, acc, opt); continue; }
+    const consumed = craft * (c.perCraft || 0);
+    if (c.recipe === undefined) {
+      if (c.leaf === 'tool' || !(consumed > 0)) continue;
+      const ck = (c.isFluid ? 'f' : 'i') + c.idx;
+      acc.produced.set(ck, (acc.produced.get(ck) || 0) + consumed);
+      if (c.isFluid) acc.fluid.set(c.idx, (acc.fluid.get(c.idx) || 0) + consumed);
+      else acc.item.set(c.idx, (acc.item.get(c.idx) || 0) + consumed);
+      continue;
+    }
+    const left = (c.wholeOut || 0) - consumed;
+    if (left > 1e-7) {
+      const ck = (c.isFluid ? 'f' : 'i') + c.idx;
+      acc.leftover.set(ck, (acc.leftover.get(ck) || 0) + left);
+    }
+    collect(c, acc, opt);
+  }
 }
 function newAcc() {
-  return { item: new Map(), fluid: new Map(), produced: new Map(), src: new Map(), time: 0, eu: 0, power: 0, crafts: 0, mach: new Map() };
+  return { item: new Map(), fluid: new Map(), produced: new Map(), src: new Map(), leftover: new Map(), time: 0, eu: 0, power: 0, crafts: 0, mach: new Map() };
 }
-
-// ---------- 搜索 ----------
 let searchIndex = null;
 function ensureIndex() {
   if (searchIndex) return searchIndex;
@@ -429,7 +485,7 @@ window.GTEngine = {
   ITEMS, FLUIDS, SETS, TYPES, RECIPES, itemSets, fluidSets,
   itemById, fluidById, TOOLS, itemName, itemId, fluidName, fluidId,
   outItem, inItem, outFluid, inFluid, entryIds, typeName, typeId,
-  candidates, fluidCandidates, pickRecipe, expand, collect, newAcc,
+  candidates, fluidCandidates, pickRecipe, expand, wholePass, collect, newAcc,
   costOf, recipeCost, costReset, tierOf, tierOK, autoOK, isRecycle,
   outCountOf, fluidOutAmount, choiceKey, store, search,
   VOLT_NAMES, VOLT_VALUES, vtierOfEut, baseLevelOf, levelOf, effDur, effEut
