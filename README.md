@@ -9,6 +9,7 @@
 ## 打开方式
 
 - **最简单**：双击 `index.html`，用浏览器打开。
+- **在线版**：<https://yuyia222.github.io/gt-leisure-calc/> —— 已托管在 GitHub Pages，发给朋友这个链接即可，不需要装任何东西。
 - **本地服务器**（某些浏览器对本地文件的限制更少）：双击 `启动本地服务器.bat`，会自动打开 <http://127.0.0.1:8080/>（需要装过 Python）。
 - **分享给别人**：把整个 `gt-calc` 文件夹发过去（或传到任意静态托管：GitHub Pages、Cloudflare Pages、内网 nginx 都行），对方双击 `index.html` 即可，数据全在本地。
 
