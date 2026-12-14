@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GT 量化计算器 · GregTech Leisure 1.4.5.4</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">GT</div>
+    <div class="brandtext">
+      <div class="title">量化计算器</div>
+      <div class="sub" id="stats">数据加载中…</div>
+    </div>
+  </div>
+  <nav class="mainnav" id="mainnav">
+    <button data-view="calc" class="on">计算器</button>
+    <button data-view="item">物品详情</button>
+    <button data-view="mach">配方库</button>
+  </nav>
+  <div class="grow"></div>
+  <button class="searchbtn" id="openSearch" title="搜索物品或流体（Ctrl K）">
+    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16.5 16.5 21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <span>搜索物品或流体</span><kbd>Ctrl K</kbd>
+  </button>
+  <button class="iconbtn" id="themeBtn" title="切换深色 / 浅色">
+    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+  </button>
+</header>
+
+<main>
+
+<!-- ============ 计算器 ============ -->
+<section id="view-calc" class="view on">
+  <aside class="side">
+    <div class="panel">
+      <h3>生产目标</h3>
+      <button class="target" id="targetPick">
+        <span class="ticon" id="tIcon"></span>
+        <span class="tmeta"><span class="tname" id="tName">选择物品或流体</span><span class="tid" id="tId">点击搜索 · Ctrl K</span></span>
+        <svg class="chev" viewBox="0 0 24 24" width="16" height="16"><path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+      </button>
+      <div class="field">
+        <label for="camt">数量</label>
+        <div class="inputwrap"><input id="camt" type="number" value="1" min="0" step="any" inputmode="decimal"><span id="unit">个</span></div>
+      </div>
+      <div class="seg" id="cmode">
+        <button data-mode="total" class="on">总量</button>
+        <button data-mode="rate">每分钟</button>
+      </div>
+      <button class="btn primary block" id="calcGo">开始计算</button>
+      <button class="linkbtn" id="openRoutes">配方路线 <span class="cnt" id="routeCnt"></span></button>
+    </div>
+
+    <div class="panel">
+      <h3>机器电压</h3>
+      <select id="lvDefault" class="sel" title="所有配方默认按几级电压的机器计算"></select>
+      <p class="hint" id="lvHint">按配方自动：用刚好够用的最低电压机器。</p>
+    </div>
+
+    <div class="panel">
+      <h3>常用目标</h3>
+      <div class="chips" id="chips"></div>
+    </div>
+
+    <div class="panel note">
+      <h3>说明</h3>
+      <p>批量按比例线性折算；概率产出按期望值计入；工具不消耗、不计入原料。</p>
+      <p>默认自动选路线，结果里每一层都能「换配方」或「视为原料」。</p>
+    </div>
+  </aside>
+
+  <div class="content" id="calcOut">
+    <div class="welcome">
+      <h2>算一算要多少原料</h2>
+      <p>选一个物品或流体，填入数量，就会按合成表一路拆到基础原料，并算出机器台数、耗时和耗电。</p>
+      <div class="chips" id="welcomeChips"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 物品详情 ============ -->
+<section id="view-item" class="view">
+  <div class="detail">
+    <div id="itemHead" class="card itemhead">
+      <div class="empty">在上方搜索框里找一个物品，或从「计算器」的常用目标里点进来。</div>
+      <div class="chips" id="chips2"></div>
+    </div>
+    <div class="cols">
+      <div class="card"><h2>生产配方 <span class="cnt" id="prodCnt"></span></h2><div class="rlist" id="prodList"><div class="empty">—</div></div></div>
+      <div class="card"><h2>消耗配方 <span class="cnt" id="consCnt"></span></h2><div class="rlist" id="consList"><div class="empty">—</div></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 配方库 ============ -->
+<section id="view-mach" class="view">
+  <div class="split">
+    <div class="card typelist-card">
+      <h2>配方类型 <span class="cnt" id="typeCnt"></span></h2>
+      <input class="filter" id="typeFilter" placeholder="筛选机器 / 配方类型…" autocomplete="off">
+      <div class="typelist" id="typeList"></div>
+    </div>
+    <div class="card"><h2 id="typeTitle">配方</h2><div id="typeBody"><div class="empty">左侧选一个配方类型</div></div></div>
+  </div>
+</section>
+
+</main>
+
+<!-- 搜索面板 -->
+<div class="overlay" id="palette" aria-hidden="true">
+  <div class="palette" role="dialog" aria-label="搜索">
+    <div class="pinput">
+      <svg viewBox="0 0 24 24" width="17" height="17"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16.5 16.5 21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <input id="pInput" placeholder="搜索物品或流体：中文名 / 英文名 / 注册名" autocomplete="off" spellcheck="false">
+      <button class="pclose" id="pClose" title="关闭">Esc</button>
+    </div>
+    <div class="pbody" id="pBody"></div>
+    <div class="pfoot"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 计算</span><span><kbd>Esc</kbd> 关闭</span><span class="grow"></span><span id="pHint"></span></div>
+  </div>
+</div>
+
+<!-- 配方选择 / 通用弹窗 -->
+<dialog id="dlg">
+  <div id="dlgBody"></div>
+  <div class="dlgfoot"><button class="btn" id="dlgClose">关闭</button></div>
+</dialog>
+
+<script src="data/meta_types.js"></script>
+<script src="data/meta_items.js"></script>
+<script src="data/meta_fluids.js"></script>
+<script src="data/meta_sets.js"></script>
+<script src="data/rec_00.js"></script>
+<script src="data/rec_01.js"></script>
+<script src="data/rec_02.js"></script>
+<script src="data/rec_03.js"></script>
+<script src="data/rec_04.js"></script>
+<script src="data/rec_05.js"></script>
+<script src="data/rec_06.js"></script>
+<script src="data/rec_07.js"></script>
+<script src="app.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>
